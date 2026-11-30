@@ -3,7 +3,9 @@ from PhysicsTools.NanoAOD.run3scouting_cff import *
 from EventFilter.L1TRawToDigi.gtStage2Digis_cfi import gtStage2Digis
 from PhysicsTools.NanoAOD.triggerObjects_cff import l1bits
 from PhysicsTools.NanoAOD.globals_cff import puTable
-
+from PhysicsTools.NanoAOD.genWeightsTable_cfi import genWeightsTable
+from PhysicsTools.NanoAOD.jetMC_cff import *
+#from PhysicsTools.NanoAOD.nanogen_cff import customizeNanoGENFromMini 
 ############################
 ### Sub Task Definitions ###
 ############################
@@ -65,6 +67,22 @@ scoutingFatPFJetReclusterMatchGenExtensionTask = cms.Task(
     scoutingFatPFJetReclusterMatchGenExtensionTable
 )
 
+scoutingFatPFJet15ReclusterTask = cms.Task(
+    scoutingPFCandidate, # translate to reco::PFCandidate, used as input
+    scoutingFatPFJet15Recluster, # jet clustering
+    scoutingFatPFJet15ReclusterParticleNetJetTagInfos, scoutingFatPFJet15ReclusterParticleNetJetTags, # jet tagging
+    scoutingFatPFJet15ReclusterGlobalParticleTransformerJetTagInfos, scoutingFatPFJet15ReclusterGlobalParticleTransformerJetTags, # jet tagging with Global Particle Transformer
+    scoutingFatPFJet15ReclusterSoftDrop, scoutingFatPFJet15ReclusterSoftDropMass, # softdrop mass
+    scoutingFatPFJet15ReclusterParticleNetJetTagInfos, scoutingFatPFJet15ReclusterParticleNetMassRegressionJetTags, # regressed mass
+    scoutingFatPFJet15ReclusterEcfNbeta1, scoutingFatPFJet15ReclusterNjettiness, # substructure variables
+    scoutingFatPFJet15ReclusterTable
+)
+scoutingFatPFJet15ReclusterMatchGenExtensionTask = cms.Task(
+    # slimmedGenJetsAK15,
+    scoutingFatPFJet15ReclusterMatchGen, # gen jet matching
+    scoutingFatPFJet15ReclusterMatchGenExtensionTable
+)
+
 ############################
 # Trigger Bits and Objects #
 ############################
@@ -107,6 +125,7 @@ def prepareScoutingNanoTaskCommon():
     # Scouting derived objects
     scoutingNanoTaskCommon.add(scoutingPFJetReclusterTask)
     scoutingNanoTaskCommon.add(scoutingFatPFJetReclusterTask)
+    scoutingNanoTaskCommon.add(scoutingFatPFJet15ReclusterTask)
 
     return scoutingNanoTaskCommon
 
@@ -121,8 +140,14 @@ def prepareScoutingNanoTaskMC():
     scoutingNanoTaskMC = cms.Task()
     scoutingNanoTaskMC.add(scoutingPFJetReclusterMatchGenExtensionTask)
     scoutingNanoTaskMC.add(scoutingFatPFJetReclusterMatchGenExtensionTask)
+    scoutingNanoTaskMC.add(scoutingFatPFJet15ReclusterMatchGenExtensionTask)
 
     scoutingNanoTaskMC.add(puTable)
+    scoutingNanoTaskMC.add(genWeightsTable)
+    scoutingNanoTaskMC.add(genJetTable)
+    scoutingNanoTaskMC.add(patJetPartonsNano)
+    scoutingNanoTaskMC.add(genJetFlavourAssociation)
+    scoutingNanoTaskMC.add(genJetFlavourTable)
     return scoutingNanoTaskMC
 
 # Common tasks added to main scoutingNanoSequence
@@ -145,6 +170,8 @@ def customiseScoutingNano(process):
     # specific tasks when running on MC
     runOnMC = hasattr(process,"NANOEDMAODSIMoutput") or hasattr(process,"NANOAODSIMoutput")
     if runOnMC:
+        #process.load('PhysicsTools.NanoAOD.nanogen_cff')
+        #process = customizeNanoGENFromMini(process)
         process.scoutingNanoSequence.associate(scoutingNanoTaskMC)
     
     return process
