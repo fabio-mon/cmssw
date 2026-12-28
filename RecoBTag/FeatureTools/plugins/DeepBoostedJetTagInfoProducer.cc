@@ -53,6 +53,8 @@ private:
 
   float puppiWgt(const reco::CandidatePtr &cand);
   bool useTrackProperties(const reco::PFCandidate *reco_cand);
+  // signed thrust-axis azimuth of the current jet (jet_axis_map mode)
+  float jetAxis(const reco::Jet &jet, const edm::RefToBase<reco::Jet> &jet_ref);
 
   const double jet_radius_;
   const double min_jet_pt_;
@@ -78,6 +80,13 @@ private:
   bool is_packed_pf_candidate_collection_;
   bool use_unsubjet_map_;
 
+  // optional per-jet signed thrust-axis azimuth (ValueMap<float>): when set,
+  // SVs are associated to the jet by |deltaPhi(sv, axis)| < pi/2 (thrust-
+  // hemisphere jets) instead of the deltaR cone
+  edm::EDGetTokenT<edm::ValueMap<float>> jet_axis_map_token_;
+  bool use_jet_axis_map_ = false;
+  float jet_axis_ = 0;
+
   edm::EDGetTokenT<edm::ValueMap<float>> puppi_value_map_token_;
   edm::EDGetTokenT<edm::ValueMap<int>> pvasq_value_map_token_;
   edm::EDGetTokenT<edm::Association<VertexCollection>> pvas_token_;
@@ -90,6 +99,7 @@ private:
   edm::Handle<edm::ValueMap<float>> puppi_value_map_;
   edm::Handle<edm::ValueMap<int>> pvasq_value_map_;
   edm::Handle<edm::Association<VertexCollection>> pvas_;
+  edm::Handle<edm::ValueMap<float>> jet_axis_map_;
 
   const static std::vector<std::string> particle_features_;
   const static std::vector<std::string> sv_features_;
@@ -279,6 +289,14 @@ DeepBoostedJetTagInfoProducer::DeepBoostedJetTagInfoProducer(const edm::Paramete
     use_pvasq_value_map_ = true;
   }
 
+  if (iConfig.existsAs<edm::InputTag>("jet_axis_map")) {
+    const auto &jet_axis_map_tag = iConfig.getParameter<edm::InputTag>("jet_axis_map");
+    if (!jet_axis_map_tag.label().empty()) {
+      jet_axis_map_token_ = consumes<edm::ValueMap<float>>(jet_axis_map_tag);
+      use_jet_axis_map_ = true;
+    }
+  }
+
   const auto &normchi2_value_map_tag = iConfig.getParameter<edm::InputTag>("normchi2_value_map");
   if (!normchi2_value_map_tag.label().empty()) {
     normchi2_value_map_token_ = consumes<edm::ValueMap<float>>(normchi2_value_map_tag);
@@ -362,6 +380,7 @@ void DeepBoostedJetTagInfoProducer::fillDescriptions(edm::ConfigurationDescripti
   desc.add<edm::InputTag>("unsubjet_map", {});
   desc.add<edm::InputTag>("puppi_value_map", edm::InputTag("puppi"));
   desc.add<edm::InputTag>("vertex_associator", edm::InputTag("primaryVertexAssociation", "original"));
+  desc.add<edm::InputTag>("jet_axis_map", edm::InputTag());
   desc.add<bool>("use_scouting_features", false);
   desc.add<edm::InputTag>("normchi2_value_map", edm::InputTag(""));
   desc.add<edm::InputTag>("dz_value_map", edm::InputTag(""));
@@ -411,6 +430,10 @@ void DeepBoostedJetTagInfoProducer::produce(edm::Event &iEvent, const edm::Event
   if (use_pvasq_value_map_) {
     iEvent.getByToken(pvasq_value_map_token_, pvasq_value_map_);
     iEvent.getByToken(pvas_token_, pvas_);
+  }
+
+  if (use_jet_axis_map_) {
+    iEvent.getByToken(jet_axis_map_token_, jet_axis_map_);
   }
   if (use_scouting_features_) {
     iEvent.getByToken(normchi2_value_map_token_, normchi2_value_map_);
@@ -468,6 +491,9 @@ void DeepBoostedJetTagInfoProducer::produce(edm::Event &iEvent, const edm::Event
     if (fill_vars) {
       fillParticleFeatures(features, unsubJet, jet);
       if (!use_scouting_features_) {
+        if (use_jet_axis_map_) {
+          jet_axis_ = jetAxis(jet, jet_ref);
+        }
         fillSVFeatures(features, jet);
       }
       if (use_hlt_features_) {
@@ -980,11 +1006,31 @@ void DeepBoostedJetTagInfoProducer::fillParticleFeatures(DeepBoostedJetFeatures 
   }
 }
 
+float DeepBoostedJetTagInfoProducer::jetAxis(const reco::Jet &jet, const edm::RefToBase<reco::Jet> &jet_ref) {
+  if (jet_axis_map_->contains(jet_ref.id())) {
+    return (*jet_axis_map_)[jet_ref];
+  }
+  // pat::Jet input: the axis map is keyed on the original reco jets
+  const auto *patJet = dynamic_cast<const pat::Jet *>(&jet);
+  if (patJet) {
+    const auto &orig = patJet->originalObjectRef();
+    if (!orig.isNull() && jet_axis_map_->contains(orig.id())) {
+      return (*jet_axis_map_)[orig];
+    }
+  }
+  throw edm::Exception(edm::errors::InvalidReference)
+      << "jet_axis_map is not keyed on the input jets nor on their original objects\n";
+}
+
 void DeepBoostedJetTagInfoProducer::fillSVFeatures(DeepBoostedJetFeatures &fts, const reco::Jet &jet) {
-  // secondary vertexes matching jet
+  // secondary vertexes matching jet; with jet_axis_map set (thrust-hemisphere
+  // jets) an SV belongs to the jet when it lies on the same side of the thrust
+  // plane as the jet axis, |deltaPhi(sv, axis)| < pi/2, instead of the deltaR cone
   std::vector<const reco::VertexCompositePtrCandidate *> jetSVs;
   for (const auto &sv : *svs_) {
-    if (reco::deltaR2(sv, jet) < jet_radius_ * jet_radius_) {
+    const bool in_jet = use_jet_axis_map_ ? std::abs(reco::deltaPhi(sv.phi(), jet_axis_)) < M_PI_2
+                                         : reco::deltaR2(sv, jet) < jet_radius_ * jet_radius_;
+    if (in_jet) {
       jetSVs.push_back(&sv);
     }
   }
